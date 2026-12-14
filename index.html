@@ -84,6 +84,14 @@ button:focus-visible, input:focus-visible { outline: 3px solid var(--ink); outli
 .check.pop { animation: pop .38s cubic-bezier(.2,1.6,.4,1); }
 @keyframes pop { 0% { transform: scale(.8); } 100% { transform: scale(1); } }
 
+/* Hold a habit, then drag it up or down to reorder */
+.row { position: relative; background: var(--surface); -webkit-touch-callout: none; }
+.checklist.sorting { overflow: visible; }
+.row.holding { background: #F7F8F6; transition: background .2s; }
+.row.dragging { z-index: 3; border-radius: 16px; border-top-color: transparent; box-shadow: 0 14px 34px -8px rgba(23,33,43,.35), 0 0 0 1px var(--line); }
+.row.dragging + .row { border-top-color: transparent; }
+body.sorting, body.sorting * { cursor: grabbing !important; }
+
 /* Month dashboard */
 .month-nav { display: flex; gap: 8px; }
 .month-nav .icon-btn { width: 38px; height: 38px; }
@@ -357,7 +365,7 @@ button:focus-visible, input:focus-visible { outline: 3px solid var(--ink); outli
 
     const rows = state.habits.map(h => {
       const on = isDone(h, tk);
-      return `<div class="row" style="--c:${h.color}">
+      return `<div class="row" data-id="${h.id}" style="--c:${h.color}">
         <button class="row-name" data-act="open" data-id="${h.id}">
           <div class="n">${esc(h.name)}</div>
           <div class="s">${plural(countThisMonth(h), "day")} this month</div>
@@ -408,7 +416,7 @@ button:focus-visible, input:focus-visible { outline: 3px solid var(--ink); outli
         </div>
       </section>
 
-      <div class="section-head"><h2>Today</h2></div>
+      <div class="section-head"><h2>Today</h2>${n > 1 ? `<span class="sub">Hold a habit to move it</span>` : ""}</div>
       <div class="checklist">${rows}</div>
 
       <div class="section-head">
@@ -512,6 +520,97 @@ button:focus-visible, input:focus-visible { outline: 3px solid var(--ink); outli
     };
     r.readAsText(file);
   }
+
+  // ---------- reorder: hold a habit row, then drag it up or down ----------
+  let drag = null, swallowClick = false;
+  const rowsIn = list => [...list.querySelectorAll(":scope > .row")];
+  document.addEventListener("pointerdown", e => {
+    if (drag || (e.pointerType === "mouse" && e.button !== 0)) return;
+    const row = e.target.closest(".checklist > .row"); if (!row) return;
+    if (rowsIn(row.parentElement).length < 2) return;
+    const d = { row, list: row.parentElement, pid: e.pointerId, type: e.pointerType, x: e.clientX, y: e.clientY, lastY: e.clientY, on: false, ty: 0 };
+    row.classList.add("holding");
+    d.timer = setTimeout(() => beginDrag(d), e.pointerType === "mouse" ? 220 : 400);
+    drag = d;
+  });
+  function beginDrag(d) {
+    if (drag !== d || d.on) return;
+    clearTimeout(d.timer); d.on = true;
+    const r = d.row;
+    r.classList.remove("holding"); r.classList.add("dragging");
+    d.list.classList.add("sorting"); document.body.classList.add("sorting");
+    d.grab = d.y - r.getBoundingClientRect().top;
+    try { r.setPointerCapture(d.pid); } catch (err) {}
+    buzz(15);
+    // Scroll the page when the row is dragged near the top or bottom edge.
+    const loop = () => {
+      if (drag !== d || !d.on) return;
+      const y = d.lastY, E = 80, H = window.innerHeight;
+      const v = y < E ? -Math.ceil((E - y) / 6) : y > H - E ? Math.ceil((y - (H - E)) / 6) : 0;
+      if (v) { window.scrollBy(0, v); placeDrag(); }
+      requestAnimationFrame(loop);
+    };
+    requestAnimationFrame(loop);
+    placeDrag();
+  }
+  function placeDrag() {
+    const d = drag, r = d.row, y = d.lastY;
+    const naturalTop = () => r.getBoundingClientRect().top - d.ty;
+    let top = naturalTop();
+    const mid = y - d.grab + r.offsetHeight / 2;
+    const others = rowsIn(d.list).filter(x => x !== r);
+    let before = null;
+    for (const x of others) {
+      if (mid < top + (x.offsetTop - r.offsetTop) + x.offsetHeight / 2) { before = x; break; }
+    }
+    const at = rowsIn(d.list).indexOf(r), want = before ? others.indexOf(before) : others.length;
+    if (want !== at) {
+      const old = new Map(others.map(x => [x, x.offsetTop]));
+      if (before) d.list.insertBefore(r, before); else others[others.length - 1].after(r);
+      buzz(6);
+      if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        for (const x of others) {
+          const dy = old.get(x) - x.offsetTop; if (!dy) continue;
+          x.style.transition = "none"; x.style.transform = `translateY(${dy}px)`; x.offsetHeight;
+          x.style.transition = "transform .18s cubic-bezier(.2,.8,.2,1)"; x.style.transform = "";
+          setTimeout(() => { x.style.transition = ""; }, 200);
+        }
+      }
+      top = naturalTop();
+    }
+    d.ty = (y - d.grab) - top;
+    r.style.transform = `translateY(${d.ty}px)`;
+  }
+  function endDrag() {
+    const d = drag; if (!d) return;
+    drag = null; clearTimeout(d.timer);
+    d.row.classList.remove("holding");
+    if (!d.on) return;
+    swallowClick = true; setTimeout(() => { swallowClick = false; }, 80);
+    document.body.classList.remove("sorting");
+    const ids = rowsIn(d.list).map(x => x.dataset.id);
+    const prev = state.habits.map(h => h.id).join();
+    const byId = new Map(state.habits.map(h => [h.id, h]));
+    if (ids.length === state.habits.length && ids.every(id => byId.has(id))) state.habits = ids.map(id => byId.get(id));
+    if (state.habits.map(h => h.id).join() !== prev) save();
+    renderHome();
+  }
+  document.addEventListener("pointermove", e => {
+    const d = drag; if (!d || e.pointerId !== d.pid) return;
+    d.lastY = e.clientY;
+    if (!d.on) {
+      // Moving before the hold finishes means a scroll (touch) or a quick drag (mouse).
+      if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > 8) { if (d.type === "mouse") beginDrag(d); else endDrag(); }
+      return;
+    }
+    e.preventDefault(); placeDrag();
+  });
+  document.addEventListener("pointerup", e => { if (drag && e.pointerId === drag.pid) endDrag(); });
+  document.addEventListener("pointercancel", e => { if (drag && e.pointerId === drag.pid) endDrag(); });
+  document.addEventListener("touchmove", e => { if (drag && drag.on) e.preventDefault(); }, { passive: false });
+  document.addEventListener("contextmenu", e => { if (drag) e.preventDefault(); });
+  // A hold that turned into a drag must not also tick the habit or open it.
+  document.addEventListener("click", e => { if (swallowClick) { swallowClick = false; e.preventDefault(); e.stopPropagation(); } }, true);
 
   // ---------- events ----------
   const MILESTONES = [3, 7, 14, 21, 30, 50, 75, 100, 150, 200, 365, 500, 1000];
