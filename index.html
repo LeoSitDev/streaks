@@ -92,8 +92,9 @@ button:focus-visible, input:focus-visible { outline: 3px solid var(--ink); outli
 @media (min-width: 520px) { .grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 .mcard { background: var(--surface); border: 1px solid var(--line); border-radius: 20px; padding: 12px 12px 12px; min-width: 0; }
 .mcard.all { grid-column: 1 / -1; padding: 16px; }
-.mcard-head { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; margin-bottom: 9px; }
-.mcard-title { font-weight: 650; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+.mcard-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 6px; margin-bottom: 9px; min-height: 2.5em; }
+.mcard-title { font-weight: 650; font-size: 14.5px; line-height: 1.2; text-align: left; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
+.mcard.all .mcard-head { min-height: 0; align-items: baseline; }
 .mcard.all .mcard-title { font-size: 17px; }
 .mcard-count { font-size: 13px; color: var(--muted); font-weight: 600; font-variant-numeric: tabular-nums; flex: none; }
 .dow, .days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; }
@@ -180,7 +181,21 @@ button:focus-visible, input:focus-visible { outline: 3px solid var(--ink); outli
 <script>
 (() => {
   const STORE = "streaks.v1";
-  const COLORS = ["#3E63DD", "#2A9D68", "#D98500", "#E5484D", "#8E4EC6", "#0D9AA8", "#D6409F", "#5B6B7A"];
+  const COLORS = ["#3E63DD", "#2A9D68", "#D98500", "#E5484D", "#8E4EC6", "#0D9AA8", "#D6409F", "#5B6B7A", "#6A9A1F", "#A0612A", "#5746AF", "#0B8BD9"];
+  // My daily habits, in the order the day runs. Loaded on first launch.
+  const STARTER = [
+    ["Wake up on time", "#D98500"],
+    ["Morning walk", "#6A9A1F"],
+    ["Morning strategy", "#5746AF"],
+    ["Hard thing first", "#E5484D"],
+    ["Revise 2–3 hours", "#3E63DD"],
+    ["Chess 1 hour", "#5B6B7A"],
+    ["Incline treadmill 30m", "#0D9AA8"],
+    ["Follow training plan", "#A0612A"],
+    ["Stick to my diet", "#2A9D68"],
+    ["No doom scrolling", "#D6409F"],
+    ["Bed on time", "#8E4EC6"],
+  ];
   const SUGGESTIONS = ["Gym", "Read 20 minutes", "8 hours sleep", "Drink 2L water", "Revise", "No phone in bed"];
   const MONTHS = ["January","February","March","April","May","June","July","August","September","October","November","December"];
   const WEEKDAYS = ["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"];
@@ -206,8 +221,22 @@ button:focus-visible, input:focus-visible { outline: 3px solid var(--ink); outli
   let state = load();
   let view = { y: today().getFullYear(), m: today().getMonth() };
   function load() {
-    try { const s = JSON.parse(localStorage.getItem(STORE)); if (s && Array.isArray(s.habits) && s.log) return s; } catch (e) {}
+    try {
+      const raw = localStorage.getItem(STORE);
+      if (raw === null) return starterState(); // very first launch: start with my habits
+      const s = JSON.parse(raw); if (s && Array.isArray(s.habits) && s.log) return s;
+    } catch (e) {}
     return { habits: [], log: {} };
+  }
+  function starterHabit([name, color], i) { return { id: `s${i + 1}`, name, color, created: keyOf(today()) }; }
+  function starterState() {
+    const s = { habits: STARTER.map(starterHabit), log: {} };
+    localStorage.setItem(STORE, JSON.stringify(s));
+    return s;
+  }
+  function missingStarters() {
+    const have = new Set(state.habits.map(h => h.name.toLowerCase()));
+    return STARTER.map(starterHabit).filter(h => !have.has(h.name.toLowerCase()) && !state.habits.some(x => x.id === h.id));
   }
   function save() { localStorage.setItem(STORE, JSON.stringify(state)); }
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
@@ -457,6 +486,7 @@ button:focus-visible, input:focus-visible { outline: 3px solid var(--ink); outli
       ${state.habits.length ? `<p class="hint">So far: ${plural(st.perfectTotal, "perfect day")}, best streak ${plural(st.best, "day")}.</p>` : ""}
       <button class="primary" data-act="export">Save backup file</button>
       <button class="secondary" data-act="import">Restore from backup</button>
+      ${missingStarters().length ? `<button class="secondary" data-act="starters">Add my ${plural(missingStarters().length, "daily habit")}</button>` : ""}
       <input type="file" id="importFile" accept="application/json,.json" hidden>`);
   }
   function exportData() {
@@ -525,6 +555,9 @@ button:focus-visible, input:focus-visible { outline: 3px solid var(--ink); outli
       case "settings": openSettings(); break;
       case "export": exportData(); break;
       case "import": $("#importFile").click(); break;
+      case "starters": {
+        const add = missingStarters(); state.habits.push(...add); save(); closeSheet(); renderHome(); toast(`Added ${plural(add.length, "habit")}`); break;
+      }
       case "close": closeSheet(); break;
     }
   });

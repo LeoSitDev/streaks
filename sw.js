@@ -1,5 +1,5 @@
 // Offline cache. Bump VERSION whenever you change any file so phones pick up the update.
-const VERSION = "streaks-v1";
+const VERSION = "streaks-v2";
 const FILES = [
   "./",
   "index.html",
